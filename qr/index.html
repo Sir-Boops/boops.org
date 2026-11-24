@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="only light">
+<title>QR code generator - boops.org</title>
+<style>
+  :root { color-scheme: only light; background: #fff; color: #000; }
+  textarea { box-sizing: border-box; max-width: 100%; background: #fff; color: #000; }
+  summary { cursor: pointer; }
+  #settings {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+    gap: 0.75rem;
+    max-width: 37rem;
+    margin-block: 0.75rem;
+  }
+  #settings label { display: block; }
+  #settings select, #margin { display: block; box-sizing: border-box; width: 100%; }
+  #settings button { justify-self: start; align-self: end; }
+  #qr {
+    display: block;
+    box-sizing: border-box;
+    max-width: 100%;
+    height: auto;
+    padding: var(--quiet-zone);
+    background: var(--preview-background, #fff);
+    image-rendering: pixelated;
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>QR code generator</h1>
+  <p>Type or paste a link or some text. The QR code updates as you type.</p>
+  <p><label for="content">Link or text</label><br>
+    <textarea id="content" cols="42" rows="3">https://boops.org/</textarea></p>
+  <details>
+    <summary>QR code settings</summary>
+    <form id="settings">
+      <label>Error correction
+        <select name="correction">
+          <option value="LOW">Low (L)</option>
+          <option value="MEDIUM" selected>Medium (M)</option>
+          <option value="QUARTILE">Quartile (Q)</option>
+          <option value="HIGH">High (H)</option>
+        </select>
+      </label>
+      <label>QR version
+        <select name="version" id="version"><option value="0">Automatic</option></select>
+      </label>
+      <label>Mask pattern
+        <select name="mask">
+          <option value="-1">Automatic</option>
+          <option>0</option><option>1</option><option>2</option><option>3</option>
+          <option>4</option><option>5</option><option>6</option><option>7</option>
+        </select>
+      </label>
+      <label>Text encoding
+        <select name="encoding">
+          <option value="auto">Automatic</option>
+          <option value="byte">UTF-8 (byte)</option>
+          <option value="numeric">Numeric</option>
+          <option value="alphanumeric">QR alphanumeric</option>
+          <option value="kanji">Kanji (Shift JIS)</option>
+        </select>
+      </label>
+      <label>PNG size
+        <select name="size">
+          <option value="0">Automatic</option>
+          <option value="256">256 × 256 px</option>
+          <option value="512">512 × 512 px</option>
+          <option value="1024">1024 × 1024 px</option>
+          <option value="2048">2048 × 2048 px</option>
+        </select>
+      </label>
+      <label>PNG margin (modules)
+        <input name="margin" id="margin" type="number" min="0" max="16" step="1" value="0" required>
+      </label>
+      <label>QR color <input name="foreground" type="color" value="#000000"></label>
+      <label>Background color <input name="background" type="color" value="#ffffff"></label>
+      <label><input name="transparent" type="checkbox"> Transparent PNG background</label>
+      <button type="reset">Reset settings</button>
+    </form>
+  </details>
+  <p id="message" role="status" hidden></p>
+  <div id="result" hidden>
+    <p><img id="qr" alt="Generated QR code"></p>
+    <p>
+      <a id="download" download="qr-code.png">Download PNG</a>
+      <button id="share" type="button" hidden>Share PNG</button>
+    </p>
+    <p>On mobile, you can also press and hold the QR image to save it.</p>
+  </div>
+  <noscript><p>Enable JavaScript to generate a QR code.</p></noscript>
+  <p><a href="/">Home</a></p>
+</main>
+<script src="/qr/qrcodegen.js"></script>
+<script>
+  const {QrCode, QrSegment} = qrcodegen;
+  const settings = document.getElementById('settings');
+  const versionSelect = document.getElementById('version');
+  for (let version = 1; version <= 40; version++) {
+    const modules = 17 + 4 * version;
+    versionSelect.add(new Option(version + ' (' + modules + ' × ' + modules + ')', version));
+  }
+
+  let kanjiValues;
+  function kanjiSegment(text) {
+    if (!kanjiValues) {
+      kanjiValues = new Map();
+      const decoder = new TextDecoder('shift_jis');
+      for (const [first, last, offset] of [[0x8140, 0x9ffc, 0x8140], [0xe040, 0xebbf, 0xc140]]) {
+        for (let code = first; code <= last; code++) {
+          const low = code & 255;
+          if (low < 0x40 || low === 0x7f || low > 0xfc) continue;
+          const character = decoder.decode(Uint8Array.of(code >>> 8, low));
+          if (character === '\ufffd' || kanjiValues.has(character)) continue;
+          const adjusted = code - offset;
+          kanjiValues.set(character, (adjusted >>> 8) * 192 + (adjusted & 255));
+        }
+      }
+    }
+
+    const bits = [];
+    for (const character of text) {
+      const value = kanjiValues.get(character);
+      if (value === undefined) {
+        throw new RangeError('This text does not fit Kanji mode. Use Automatic or UTF-8.');
+      }
+      for (let bit = 12; bit >= 0; bit--) bits.push((value >>> bit) & 1);
+    }
+    return new QrSegment(QrSegment.Mode.KANJI, bits.length / 13, bits);
+  }
+
+  function encode(text, correction, version, mask, encoding) {
+    if (text.length > 7089) throw new RangeError('This text is too long for one QR code.');
+    let segments;
+    if (encoding === 'kanji') {
+      segments = [kanjiSegment(text)];
+    } else if (encoding === 'numeric' || (encoding === 'auto' && QrSegment.isNumeric(text))) {
+      if (!QrSegment.isNumeric(text)) throw new RangeError('Numeric mode accepts digits 0–9 only.');
+      segments = [QrSegment.makeNumeric(text)];
+    } else if (encoding === 'alphanumeric' || (encoding === 'auto' && QrSegment.isAlphanumeric(text))) {
+      if (!QrSegment.isAlphanumeric(text)) {
+        throw new RangeError('QR alphanumeric mode accepts uppercase A–Z, digits, spaces, and $ % * + - . / :');
+      }
+      segments = [QrSegment.makeAlphanumeric(text)];
+    } else {
+      const bytes = new TextEncoder().encode(text);
+      segments = [QrSegment.makeBytes(bytes)];
+      if (bytes.some(byte => byte >= 128)) segments.unshift(QrSegment.makeEci(26));
+    }
+
+    try {
+      return QrCode.encodeSegments(segments, QrCode.Ecc[correction], version || 1, version || 40, mask, false);
+    } catch (error) {
+      if (error instanceof RangeError && error.message === 'Data too long') {
+        throw new RangeError(version
+          ? 'This text does not fit the selected QR version. Use a larger version or Automatic.'
+          : 'This text is too long for the selected error correction and encoding.');
+      }
+      throw error;
+    }
+  }
+
+  const input = document.getElementById('content');
+  const result = document.getElementById('result');
+  const message = document.getElementById('message');
+  const image = document.getElementById('qr');
+  const download = document.getElementById('download');
+  const share = document.getElementById('share');
+  let generation = 0;
+  let pngUrl;
+  let pngFile;
+
+  async function generate() {
+    const attempt = ++generation;
+    const value = input.value;
+    const {correction, version, mask, encoding, size, margin, foreground, background, transparent} = settings.elements;
+    background.disabled = transparent.checked;
+    message.hidden = true;
+    if (!value) {
+      result.hidden = true;
+      return;
+    }
+
+    // Keep the preview in place while preventing downloads of the previous code.
+    result.inert = true;
+    try {
+      if (!margin.validity.valid) throw new RangeError('Enter a PNG margin from 0 to 16 whole modules.');
+      if (!transparent.checked && foreground.value === background.value) {
+        throw new RangeError('Choose different colors for the QR code and its background.');
+      }
+      const qr = encode(value, correction.value, Number(version.value), Number(mask.value), encoding.value);
+      const quietZone = Number(margin.value);
+      const modules = qr.size + 2 * quietZone;
+      const pixels = Number(size.value) || modules * 10;
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = pixels;
+      const context = canvas.getContext('2d');
+      const previewBackground = transparent.checked ? '#fff' : background.value;
+      if (!transparent.checked) {
+        context.fillStyle = background.value;
+        context.fillRect(0, 0, pixels, pixels);
+      }
+      context.fillStyle = foreground.value;
+      const edges = Array.from({length: qr.size + 1}, (_, index) => Math.round((index + quietZone) * pixels / modules));
+      for (let y = 0; y < qr.size; y++) {
+        for (let x = 0; x < qr.size; x++) {
+          if (qr.getModule(x, y)) context.fillRect(edges[x], edges[y], edges[x + 1] - edges[x], edges[y + 1] - edges[y]);
+        }
+      }
+
+      const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+      if (attempt !== generation) return;
+      if (!blob) throw new Error('PNG encoding failed');
+
+      const file = new File([blob], download.download, {type: blob.type});
+      const canShare = typeof navigator.share === 'function' && navigator.canShare?.({files: [file]});
+      const previousUrl = pngUrl;
+      pngUrl = URL.createObjectURL(blob);
+      pngFile = file;
+      image.src = download.href = pngUrl;
+      share.hidden = !canShare;
+
+      // Supply any missing quiet zone in the preview without padding the PNG.
+      const previewWidth = Math.min(modules * 7, 260);
+      const padding = Math.ceil(Math.max(0, 4 - quietZone) * previewWidth / modules);
+      image.style.setProperty('--quiet-zone', padding + 'px');
+      image.style.setProperty('--preview-background', previewBackground);
+      image.style.width = previewWidth + 2 * padding + 'px';
+      result.hidden = false;
+      result.inert = false;
+      if (previousUrl) URL.revokeObjectURL(previousUrl);
+    } catch (error) {
+      if (attempt !== generation) return;
+      result.hidden = true;
+      message.hidden = false;
+      message.textContent = error instanceof RangeError ? error.message : 'Could not generate a QR code.';
+    }
+  }
+  share.addEventListener('click', async () => {
+    try {
+      await navigator.share({files: [pngFile]});
+    } catch (error) {
+      if (error.name === 'AbortError' || result.hidden) return;
+      message.hidden = false;
+      message.textContent = 'Could not open sharing. Try Download PNG or press and hold the QR image.';
+    }
+  });
+  input.addEventListener('input', generate);
+  settings.addEventListener('input', generate);
+  settings.addEventListener('reset', () => queueMicrotask(generate));
+  settings.addEventListener('submit', event => event.preventDefault());
+  generate();
+</script>
+</body>
+</html>
