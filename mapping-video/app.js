@@ -444,7 +444,39 @@ const OSM_STYLE = {
   },
   layers: [{ id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-fade-duration': 0 } }],
 };
-// Protomaps basemap (light flavor) over a PMTiles archive.
+// Protomaps basemap over a PMTiles archive, recolored toward openstreetmap.org's
+// standard (OSM Carto) palette: cream land, blue water, green parks/woods,
+// pink motorways, orange major roads, white minor roads with grey casings.
+const OSM_CARTO_FLAVOR = {
+  background: '#f2efe9', earth: '#f2efe9',
+  park_a: '#c8facc', park_b: '#c8facc', zoo: '#c8facc',
+  wood_a: '#add19e', wood_b: '#add19e', scrub_a: '#c8d7ab', scrub_b: '#c8d7ab',
+  hospital: '#ffffe5', school: '#ffffe5', industrial: '#ebdbe8', pedestrian: '#dddde8',
+  glacier: '#ddecec', sand: '#f5e9c6', beach: '#fff1ba', aerodrome: '#e9e7e2', runway: '#bbbbcc',
+  military: '#f3e3dd', water: '#aad3df', pier: '#f2efe9', buildings: '#d9d0c9',
+  highway: '#e892a2', highway_casing_early: '#dc2a67', highway_casing_late: '#dc2a67',
+  major: '#fcd6a4', major_casing_early: '#c99a5c', major_casing_late: '#c99a5c',
+  link: '#fcd6a4', link_casing: '#c99a5c',
+  minor_a: '#ffffff', minor_b: '#ffffff', minor_casing: '#c4bdb5',
+  minor_service: '#ffffff', minor_service_casing: '#c4bdb5', other: '#ffffff',
+  bridges_highway: '#e892a2', bridges_highway_casing: '#c2185b',
+  bridges_major: '#fcd6a4', bridges_major_casing: '#a87c3f',
+  bridges_link: '#fcd6a4', bridges_link_casing: '#a87c3f',
+  bridges_minor: '#ffffff', bridges_minor_casing: '#a8a19a',
+  bridges_other: '#ffffff', bridges_other_casing: '#a8a19a',
+  tunnel_highway: '#f3c6cf', tunnel_highway_casing: '#dc2a67',
+  tunnel_major: '#fde9cf', tunnel_major_casing: '#c99a5c',
+  tunnel_link: '#fde9cf', tunnel_link_casing: '#c99a5c',
+  tunnel_minor: '#f6f6f6', tunnel_minor_casing: '#c4bdb5',
+  tunnel_other: '#f6f6f6', tunnel_other_casing: '#c4bdb5',
+  railway: '#707070', boundaries: '#a37da1',
+  roads_label_minor: '#222222', roads_label_minor_halo: '#ffffff',
+  roads_label_major: '#222222', roads_label_major_halo: '#ffffff',
+  ocean_label: '#4d80b3', city_label: '#222222', city_label_halo: '#ffffff',
+  subplace_label: '#555555', subplace_label_halo: '#ffffff',
+  state_label: '#9a7f9a', state_label_halo: '#ffffff', country_label: '#7f5f7f',
+  address_label: '#666666', address_label_halo: '#ffffff',
+};
 let pmtilesReady = false;
 function pmtilesStyle() {
   if (!pmtilesReady && window.pmtiles) { maplibregl.addProtocol('pmtiles', new pmtiles.Protocol().tile); pmtilesReady = true; }
@@ -458,7 +490,7 @@ function pmtilesStyle() {
         attribution: '<a href="https://protomaps.com" target="_blank" rel="noopener">Protomaps</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
       },
     },
-    layers: basemaps.layers('protomaps', basemaps.namedFlavor('light'), { lang: 'en' }),
+    layers: basemaps.layers('protomaps', { ...basemaps.namedFlavor('light'), ...OSM_CARTO_FLAVOR }, { lang: 'en' }),
   };
 }
 // Resolve a style menu value to a URL or an inline spec.
