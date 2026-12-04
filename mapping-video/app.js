@@ -454,6 +454,7 @@ function initMap() {
     zoom: 4,
     pitch: settings.pitch ? 50 : 0,
     preserveDrawingBuffer: true,   // needed so recording can drawImage the map
+    canvasContextAttributes: { antialias: true, preserveDrawingBuffer: true },   // MSAA: smooths road/building edges in recorded frames
     attributionControl: { compact: true },
     maxTileCacheSize: 4096,   // keep prewarmed route tiles in memory
   });
