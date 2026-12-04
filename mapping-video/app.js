@@ -102,6 +102,7 @@ const settings = {
   roads: true,
   glow: false,
   pace: 1,
+  titleCard: false,   // opening title card (off by default)
   music: true,        // extras: each can be switched off without losing its data
   photos: true,
   vehicle: true,
@@ -1109,7 +1110,7 @@ function parseGeoJSON(text) {
 }
 /* ---- trip persistence: autosave + GeoJSON export share one serializer ---- */
 const SAVE_KEY = 'triptrail:trip';
-const SETTING_KEYS = ['style', 'aspect', 'accent', 'globe', 'pitch', 'labels', 'roads', 'glow', 'pace', 'maxZoom', 'music', 'photos', 'vehicle', 'lineWidth', 'lineColor', 'lineStyle', 'title', 'subtitle', 'watermark', 'format', 'quality'];
+const SETTING_KEYS = ['style', 'aspect', 'accent', 'globe', 'pitch', 'labels', 'roads', 'glow', 'pace', 'maxZoom', 'titleCard', 'music', 'photos', 'vehicle', 'lineWidth', 'lineColor', 'lineStyle', 'title', 'subtitle', 'watermark', 'format', 'quality'];
 
 // Re-encode an attached photo as a JPEG data URL, longest side capped.
 function photoData(img, maxSide, quality) {
@@ -1222,7 +1223,7 @@ function applySettings(src) {
   $('#chk-globe').checked = settings.globe; $('#chk-pitch').checked = settings.pitch;
   $('#chk-labels').checked = settings.labels; $('#chk-roads').checked = settings.roads;
   $('#chk-glow').checked = settings.glow;
-  $('#chk-music').checked = settings.music; $('#chk-photos').checked = settings.photos; $('#chk-vehicle').checked = settings.vehicle;
+  $('#chk-titlecard').checked = settings.titleCard; $('#chk-music').checked = settings.music; $('#chk-photos').checked = settings.photos; $('#chk-vehicle').checked = settings.vehicle;
   syncControls();
   layoutStage();
   if (!map) return;                 // boot: initMap() reads settings directly
@@ -1453,7 +1454,8 @@ function buildTimeline() {
     else if (readMs(stop)) add('note', readMs(stop), { cam, stop, caption, reached });
   };
 
-  add('intro', clamp(2200 / Math.min(p, 1.2), 1600, 3200), { cam: ov, reached: 1 });
+  // without the title card the intro shrinks to a brief hold that still resets the trail
+  add('intro', settings.titleCard ? clamp(2200 / Math.min(p, 1.2), 1600, 3200) : 300, { cam: ov, reached: 1 });
   let prevCam = ov;
 
   if (stops[0] && (stops[0].img || readMs(stops[0])) && anim.legs.length) {
@@ -1494,7 +1496,7 @@ function paintFrame(tl, tMs) {
   if (seg.type === 'intro') {
     anim.phase = 'intro'; anim.caption = ''; anim.marker = null;
     if (entered) setTrailReveal(0);
-    anim.titleAlpha = lt < 0.22 ? lt / 0.22 : (lt > 0.82 ? (1 - lt) / 0.18 : 1);
+    anim.titleAlpha = !settings.titleCard ? 0 : lt < 0.22 ? lt / 0.22 : (lt > 0.82 ? (1 - lt) / 0.18 : 1);
     cam = seg.cam;
   } else if (seg.type === 'approach') {
     anim.phase = 'pause'; anim.caption = seg.caption; anim.marker = null;
@@ -2297,7 +2299,7 @@ function syncSettingsFromUI() {
   settings.roads = $('#chk-roads').checked;
   settings.pitch = $('#chk-pitch').checked;
   settings.glow = $('#chk-glow').checked;
-  settings.music = $('#chk-music').checked; settings.photos = $('#chk-photos').checked; settings.vehicle = $('#chk-vehicle').checked;
+  settings.titleCard = $('#chk-titlecard').checked; settings.music = $('#chk-music').checked; settings.photos = $('#chk-photos').checked; settings.vehicle = $('#chk-vehicle').checked;
   settings.globe = $('#chk-globe').checked;
   settings.format = $('#sel-format').value;
   settings.quality = parseInt($('#sel-quality').value, 10);
@@ -2359,6 +2361,7 @@ function wire() {
   $('#chk-glow').onchange = e => { settings.glow = e.target.checked; applyGlow(); };
   $('#rng-pace').oninput = e => { settings.pace = parseFloat(e.target.value); updatePaceLabel(); };
   for (const k of ['music', 'photos', 'vehicle']) $('#chk-' + k).onchange = e => { settings[k] = e.target.checked; if (k === 'music' && !settings.music) stopMusic(); scheduleSave(); };
+  $('#chk-titlecard').onchange = e => { settings.titleCard = e.target.checked; scheduleSave(); };
   $('#rng-lw').oninput = e => { settings.lineWidth = parseFloat(e.target.value); $('#lw-val').textContent = settings.lineWidth + ' px'; applyTrailStyle(); scheduleSave(); };
   $('#inp-linecolor').oninput = e => { settings.lineColor = e.target.value; applyAccent(); scheduleSave(); };
   $('#btn-linecolor-reset').onclick = () => { settings.lineColor = ''; $('#inp-linecolor').value = settings.accent; applyAccent(); scheduleSave(); };
