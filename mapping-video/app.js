@@ -1624,14 +1624,16 @@ function runRealtime(tl, token) {
 /* ---- offline export: deterministic frame stepping + WebCodecs + mp4 mux ---- */
 function mapFrameSettled(maxWaitMs = 900) {
   return new Promise(resolve => {
-    let done = false;
-    const finish = () => { if (!done) { done = true; clearTimeout(cap); resolve(); } };
+    let done = false, renders = 0;
+    // resolves with how many renders it took: >1 means the frame waited on tiles
+    const finish = () => { if (!done) { done = true; clearTimeout(cap); resolve(renders); } };
     // hard cap: never hang if 'render' doesn't fire (e.g. backgrounded tab)
     const cap = setTimeout(finish, maxWaitMs);
     const t0 = performance.now();
     function attempt() {
       map.once('render', () => {
         if (done) return;
+        renders++;
         if (map.areTilesLoaded() || performance.now() - t0 > maxWaitMs) finish();
         else attempt();
       });
@@ -1717,12 +1719,17 @@ async function renderOffline(tl, token) {
   // levels 5.2 / 5.1 are needed above 1080p; 4.2 and below cover the rest
   const codecs = ['avc1.64002A', 'avc1.640028', 'avc1.4D0028', 'avc1.42E01F'];
   if (W * H > 2_300_000) codecs.unshift('avc1.640034', 'avc1.640033');
-  for (const codec of codecs) {
-    try {
-      const cfg = { codec, width: W, height: H, bitrate, framerate: fps };
-      const s = await VideoEncoder.isConfigSupported(cfg);
-      if (s.supported) { encoder.configure(cfg); configured = true; break; }
-    } catch (e) { /* try next */ }
+  // Ask for the GPU/media-engine encoder first (VideoToolbox on Safari/macOS,
+  // VA-API/NVENC etc. elsewhere); fall back to whatever the browser offers.
+  let encInfo = '';
+  outer: for (const hw of ['prefer-hardware', 'no-preference']) {
+    for (const codec of codecs) {
+      try {
+        const cfg = { codec, width: W, height: H, bitrate, framerate: fps, hardwareAcceleration: hw };
+        const s = await VideoEncoder.isConfigSupported(cfg);
+        if (s.supported) { encoder.configure(cfg); configured = true; encInfo = `${codec} ${hw}`; break outer; }
+      } catch (e) { /* try next */ }
+    }
   }
   if (!configured) { console.warn('offline export unavailable: no supported encoder config'); return null; }
 
@@ -1750,6 +1757,11 @@ async function renderOffline(tl, token) {
 
   const frames = Math.ceil(tl.total / 1000 * fps);
   const frameUs = Math.round(1e6 / fps);
+  // When the composited canvas is already the export size (1080p / 4K presets),
+  // encode it directly and skip a full-frame copy.
+  const direct = out.width === W && out.height === H;
+  const src = direct ? out : exp;
+  const stats = { frames, size: `${W}×${H}`, fps, encoder: encInfo, directCanvas: direct, mapMs: 0, tileStalls: 0, copyMs: 0, encodeMs: 0, start: performance.now() };
   for (let i = 0; i < frames; i++) {
     if (token !== cancelToken || encErr) {
       try { encoder.close(); } catch (e) { /* already closed */ }
@@ -1757,23 +1769,46 @@ async function renderOffline(tl, token) {
       console.warn('offline export aborted (encoder error):', encErr);
       return null;                                       // → realtime fallback
     }
+    let t0 = performance.now();
     paintFrame(tl, i * 1000 / fps);
-    await mapFrameSettled();
-    ectx.drawImage(out, 0, 0, W, H);
+    if (await mapFrameSettled() > 1) stats.tileStalls++;   // tiles + GPU render + overlay composite
+    let t1 = performance.now(); stats.mapMs += t1 - t0;
+    if (!direct) ectx.drawImage(out, 0, 0, W, H);
+    t0 = performance.now(); stats.copyMs += t0 - t1;
     try {
-      const vf = new VideoFrame(exp, { timestamp: i * frameUs, duration: frameUs });
+      const vf = new VideoFrame(src, { timestamp: i * frameUs, duration: frameUs });
       encoder.encode(vf, { keyFrame: i % (fps * 2) === 0 });
       vf.close();
     } catch (e) { encErr = e; continue; }               // handled at loop top
-    while (encoder.encodeQueueSize > 8) await sleep(4);
+    while (encoder.encodeQueueSize > 8) await sleep(4);  // backpressure = encoder is the bottleneck
+    stats.encodeMs += performance.now() - t0;
     if (i % 3 === 0) loading(true, `Rendering video… ${Math.round(i / frames * 100)}%`);
   }
   if (encErr) { try { encoder.close(); } catch (e) {} console.warn('offline export failed late:', encErr); return null; }
   loading(true, 'Finalizing video…');
+  let tf = performance.now();
   await encoder.flush();
+  stats.encodeMs += performance.now() - tf;
   muxer.finalize();
   loading(false);
+  reportExportStats(stats);
   return new Blob([muxer.target.buffer], { type: 'video/mp4' });
+}
+
+let pendingStatsMsg = '';
+// Where the export time went, so slow 4K renders can be diagnosed per machine/browser.
+function reportExportStats(st) {
+  const total = (performance.now() - st.start) / 1000;
+  const pf = ms => (ms / st.frames).toFixed(1) + ' ms/frame';
+  const summary = {
+    size: st.size, fps: st.fps, frames: st.frames, encoder: st.encoder || '?', directCanvas: st.directCanvas,
+    totalSec: +total.toFixed(1),
+    map: pf(st.mapMs), framesWaitingOnTiles: st.tileStalls, copy: pf(st.copyMs), encode: pf(st.encodeMs),
+  };
+  window.lastExportStats = summary;
+  console.table(summary);
+  const parts = [['map', st.mapMs], ['copy', st.copyMs], ['encode', st.encodeMs]].sort((a, b) => b[1] - a[1]);
+  pendingStatsMsg = `Rendered ${st.frames} frames in ${total.toFixed(0)} s — slowest step: ${parts[0][0]} (${pf(parts[0][1])}). Details: console → lastExportStats.`;
 }
 
 function publishVideo(blob, ext) {
@@ -1784,7 +1819,8 @@ function publishVideo(blob, ext) {
   a.download = `triptrail.${ext}`;
   $('#dl-label').textContent = `Download ${ext.toUpperCase()} (${(blob.size / 1048576).toFixed(1)} MB)`;
   a.classList.remove('hidden');
-  toast(`Video ready as ${ext.toUpperCase()} — click "Download".`);
+  toast(`Video ready as ${ext.toUpperCase()} — click "Download".${pendingStatsMsg ? ' ' + pendingStatsMsg : ''}`, pendingStatsMsg ? 10000 : 2600);
+  pendingStatsMsg = '';
 }
 
 /* ---- main entry ---- */
