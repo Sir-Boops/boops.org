@@ -203,6 +203,19 @@
               </div>
             </div>
             <div class="field">
+              <span class="lbl">Size</span>
+              <select id="sel-exportsize" class="sr-only" tabindex="-1" aria-hidden="true">
+                <option value="auto">Auto</option>
+                <option value="1080">1080p</option>
+                <option value="4k">4K</option>
+              </select>
+              <div class="seg" data-for="sel-exportsize" role="radiogroup" aria-label="Export size">
+                <button type="button" data-value="auto" title="Match the preview window (up to 1080p)">Auto</button>
+                <button type="button" data-value="1080" title="1920 px long edge (1080p)">1080p</button>
+                <button type="button" data-value="4k" title="3840 px long edge (4K UHD). Slow; needs a GPU/encoder that supports it">4K</button>
+              </div>
+            </div>
+            <div class="field">
               <span class="lbl">Quality</span>
               <select id="sel-quality" class="sr-only" tabindex="-1" aria-hidden="true">
                 <option value="1">30 fps</option>

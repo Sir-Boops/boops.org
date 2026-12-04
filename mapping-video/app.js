@@ -114,6 +114,7 @@ const settings = {
   subtitle: 'Spring 2026 · 5 cities',
   watermark: '',
   format: 'mp4',      // mp4 | webm
+  exportSize: 'auto', // auto (follows the preview window, max 1080p) | 1080 | 4k — long edge 1920 / 3840
   quality: 1,         // 1 | 2 (render pixel-ratio multiplier)
 };
 
@@ -1111,7 +1112,7 @@ function parseGeoJSON(text) {
 }
 /* ---- trip persistence: autosave + GeoJSON export share one serializer ---- */
 const SAVE_KEY = 'triptrail:trip';
-const SETTING_KEYS = ['style', 'aspect', 'accent', 'globe', 'pitch', 'labels', 'roads', 'glow', 'pace', 'maxZoom', 'titleCard', 'music', 'photos', 'vehicle', 'lineWidth', 'lineColor', 'lineStyle', 'title', 'subtitle', 'watermark', 'format', 'quality'];
+const SETTING_KEYS = ['style', 'aspect', 'accent', 'globe', 'pitch', 'labels', 'roads', 'glow', 'pace', 'maxZoom', 'titleCard', 'music', 'photos', 'vehicle', 'lineWidth', 'lineColor', 'lineStyle', 'title', 'subtitle', 'watermark', 'format', 'quality', 'exportSize'];
 
 // Re-encode an attached photo as a JPEG data URL, longest side capped.
 function photoData(img, maxSide, quality) {
@@ -1202,6 +1203,7 @@ function applySettings(src) {
   if ('style' in next && !has('#sel-style', next.style)) delete next.style;
   if ('aspect' in next && !has('#sel-aspect', next.aspect)) delete next.aspect;
   if ('format' in next && !has('#sel-format', next.format)) delete next.format;
+  if ('exportSize' in next && !['auto', '1080', '4k'].includes(next.exportSize)) delete next.exportSize;
   if ('quality' in next && ![1, 2].includes(next.quality)) delete next.quality;
   if ('accent' in next && !/^#[0-9a-f]{6}$/i.test(next.accent)) delete next.accent;
   if ('pace' in next) next.pace = clamp(next.pace, 0.4, 2.2) || 1;
@@ -1216,7 +1218,7 @@ function applySettings(src) {
   $('#inp-title').value = settings.title; $('#inp-subtitle').value = settings.subtitle;
   $('#inp-watermark').value = settings.watermark; $('#inp-accent').value = settings.accent;
   $('#sel-style').value = settings.style; $('#sel-aspect').value = settings.aspect;
-  $('#sel-format').value = settings.format; $('#sel-quality').value = String(settings.quality);
+  $('#sel-format').value = settings.format; $('#sel-quality').value = String(settings.quality); $('#sel-exportsize').value = settings.exportSize;
   $('#rng-pace').value = settings.pace;
   $('#rng-zoom').value = settings.maxZoom;
   $('#rng-lw').value = settings.lineWidth; $('#lw-val').textContent = settings.lineWidth + ' px';
@@ -1628,7 +1630,7 @@ async function renderOffline(tl, token) {
   // Fit within 1920 on the long edge (H.264 level limits; retina canvases are
   // bigger than any codec level we can rely on) — the downscale from the hi-dpi
   // canvas doubles as supersampling. Dimensions must be even.
-  const scale = Math.min(1, 1920 / Math.max(out.width, out.height));
+  const scale = Math.min(1, exportLongEdge() / Math.max(out.width, out.height));
   const W = Math.round(out.width * scale / 2) * 2;
   const H = Math.round(out.height * scale / 2) * 2;
   const exp = document.createElement('canvas');
@@ -1647,10 +1649,13 @@ async function renderOffline(tl, token) {
     output: (chunk, meta) => { try { muxer.addVideoChunk(chunk, meta); } catch (e) { encErr = e; } },
     error: e => { encErr = e; },
   });
-  const bitrate = clamp(Math.round(W * H * fps * 0.1), 8_000_000, 32_000_000);
+  const bitrate = clamp(Math.round(W * H * fps * 0.1), 8_000_000, W * H > 2_300_000 ? 80_000_000 : 32_000_000);
   // pick the strongest H.264 profile this machine actually supports
   let configured = false;
-  for (const codec of ['avc1.64002A', 'avc1.640028', 'avc1.4D0028', 'avc1.42E01F']) {
+  // levels 5.2 / 5.1 are needed above 1080p; 4.2 and below cover the rest
+  const codecs = ['avc1.64002A', 'avc1.640028', 'avc1.4D0028', 'avc1.42E01F'];
+  if (W * H > 2_300_000) codecs.unshift('avc1.640034', 'avc1.640033');
+  for (const codec of codecs) {
     try {
       const cfg = { codec, width: W, height: H, bitrate, framerate: fps };
       const s = await VideoEncoder.isConfigSupported(cfg);
@@ -1721,6 +1726,8 @@ function publishVideo(blob, ext) {
 }
 
 /* ---- main entry ---- */
+function exportLongEdge() { return settings.exportSize === '4k' ? 3840 : 1920; }
+
 async function play(record) {
   if (stops.length < 2) { toast('Add at least two stops.'); return; }
   if (anim.playing) return;
@@ -1730,7 +1737,11 @@ async function play(record) {
   // Preview renders at 1x for smoothness; export keeps full resolution
   // (×quality) — offline rendering makes its cost irrelevant.
   if (record) {
-    if (settings.quality > 1) map.setPixelRatio(Math.max(basePixelRatio, 1) * settings.quality);
+    if (settings.exportSize !== 'auto') {
+      // render the map at exactly the target size: pixel ratio = target long edge / stage long edge
+      const c = map.getCanvas();
+      map.setPixelRatio(exportLongEdge() / Math.max(c.clientWidth, c.clientHeight));
+    } else if (settings.quality > 1) map.setPixelRatio(Math.max(basePixelRatio, 1) * settings.quality);
   } else {
     map.setPixelRatio(Math.min(Math.max(basePixelRatio, 1), 2));   // sharp line on hi-dpi screens
   }
@@ -2304,6 +2315,7 @@ function syncSettingsFromUI() {
   settings.globe = $('#chk-globe').checked;
   settings.format = $('#sel-format').value;
   settings.quality = parseInt($('#sel-quality').value, 10);
+  settings.exportSize = $('#sel-exportsize').value;
 }
 
 function wire() {
@@ -2363,6 +2375,7 @@ function wire() {
   $('#rng-pace').oninput = e => { settings.pace = parseFloat(e.target.value); updatePaceLabel(); };
   for (const k of ['music', 'photos', 'vehicle']) $('#chk-' + k).onchange = e => { settings[k] = e.target.checked; if (k === 'music' && !settings.music) stopMusic(); scheduleSave(); };
   $('#chk-titlecard').onchange = e => { settings.titleCard = e.target.checked; scheduleSave(); };
+  $('#sel-exportsize').onchange = e => { settings.exportSize = e.target.value; scheduleSave(); };
   $('#rng-lw').oninput = e => { settings.lineWidth = parseFloat(e.target.value); $('#lw-val').textContent = settings.lineWidth + ' px'; applyTrailStyle(); scheduleSave(); };
   $('#inp-linecolor').oninput = e => { settings.lineColor = e.target.value; applyAccent(); scheduleSave(); };
   $('#btn-linecolor-reset').onclick = () => { settings.lineColor = ''; $('#inp-linecolor').value = settings.accent; applyAccent(); scheduleSave(); };
