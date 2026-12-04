@@ -100,7 +100,7 @@ const settings = {
   pitch: false,
   labels: true,
   roads: true,
-  glow: true,
+  glow: false,
   pace: 1,
   music: true,        // extras: each can be switched off without losing its data
   photos: true,
@@ -529,7 +529,7 @@ function addLayers() {
       paint: { 'line-color': trailColor(), 'line-width': 14 * k, 'line-opacity': 0.32, 'line-blur': 5 } });
   ensure('trail-casing', { id: 'trail-casing', type: 'line', source: 'trail',
     layout: { 'line-cap': 'round', 'line-join': 'round', visibility: dashed ? 'none' : 'visible' },
-    paint: { 'line-color': trailColor(), 'line-opacity': 0.5, 'line-width': 7.2 * k, 'line-blur': 1.4 * Math.min(k, 2) } });
+    paint: { 'line-color': trailColor(), 'line-opacity': 0.5, 'line-width': 7.2 * k } });
   ensure('trail-core', { id: 'trail-core', type: 'line', source: 'trail',
     layout: { 'line-cap': dashed ? 'butt' : 'round', 'line-join': 'round' },
     paint: { 'line-color': trailColor(), 'line-opacity': 1, 'line-width': settings.lineWidth, ...dash } });
@@ -1729,7 +1729,7 @@ async function play(record) {
   if (record) {
     if (settings.quality > 1) map.setPixelRatio(Math.max(basePixelRatio, 1) * settings.quality);
   } else {
-    map.setPixelRatio(1);
+    map.setPixelRatio(Math.min(Math.max(basePixelRatio, 1), 2));   // sharp line on hi-dpi screens
   }
   await sleep(200);
   await precomputeLegs();
