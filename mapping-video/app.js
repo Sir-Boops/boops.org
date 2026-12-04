@@ -91,6 +91,10 @@ let stops = [
 ];
 
 /* ----------------------------- Settings ----------------------------- */
+// PMTiles test: the Protomaps world basemap mirror on Source Cooperative (CORS-enabled,
+// read with HTTP range requests). Protomaps' own daily-build bucket sends no CORS headers,
+// so browsers can't use it. For testing only: point the URL at your own hosted .pmtiles for real use.
+const PMTILES_TEST_URL = 'https://data.source.coop/protomaps/openstreetmap/v4.pmtiles';
 const DEFAULT_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
 const settings = {
   style: DEFAULT_STYLE,   // OpenFreeMap Liberty — closest free, prefetch-friendly match to openstreetmap.org
@@ -114,6 +118,7 @@ const settings = {
   subtitle: 'Spring 2026 · 5 cities',
   watermark: '',
   format: 'mp4',      // mp4 | webm
+  pmtilesUrl: PMTILES_TEST_URL,
   exportSize: 'auto', // auto (follows the preview window, max 1080p) | 1080 | 4k — long edge 1920 / 3840
   quality: 1,         // 1 | 2 (render pixel-ratio multiplier)
 };
@@ -439,8 +444,30 @@ const OSM_STYLE = {
   },
   layers: [{ id: 'osm', type: 'raster', source: 'osm', paint: { 'raster-fade-duration': 0 } }],
 };
+// Protomaps basemap (light flavor) over a PMTiles archive.
+let pmtilesReady = false;
+function pmtilesStyle() {
+  if (!pmtilesReady && window.pmtiles) { maplibregl.addProtocol('pmtiles', new pmtiles.Protocol().tile); pmtilesReady = true; }
+  return {
+    version: 8,
+    glyphs: 'https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf',
+    sprite: 'https://protomaps.github.io/basemaps-assets/sprites/v4/light',
+    sources: {
+      protomaps: {
+        type: 'vector', url: 'pmtiles://' + settings.pmtilesUrl,
+        attribution: '<a href="https://protomaps.com" target="_blank" rel="noopener">Protomaps</a> © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors',
+      },
+    },
+    layers: basemaps.layers('protomaps', basemaps.namedFlavor('light'), { lang: 'en' }),
+  };
+}
 // Resolve a style menu value to a URL or an inline spec.
-function styleSpec(value) { return value === 'satellite' ? SATELLITE_STYLE : value === 'osm' ? OSM_STYLE : value; }
+function styleSpec(value) {
+  if (value === 'satellite') return SATELLITE_STYLE;
+  if (value === 'osm') return OSM_STYLE;
+  if (value === 'pmtiles') return pmtilesStyle();
+  return value;
+}
 
 function initMap() {
   const initial = styleSpec(settings.style);
@@ -1112,7 +1139,7 @@ function parseGeoJSON(text) {
 }
 /* ---- trip persistence: autosave + GeoJSON export share one serializer ---- */
 const SAVE_KEY = 'triptrail:trip';
-const SETTING_KEYS = ['style', 'aspect', 'accent', 'globe', 'pitch', 'labels', 'roads', 'glow', 'pace', 'maxZoom', 'titleCard', 'music', 'photos', 'vehicle', 'lineWidth', 'lineColor', 'lineStyle', 'title', 'subtitle', 'watermark', 'format', 'quality', 'exportSize'];
+const SETTING_KEYS = ['style', 'aspect', 'accent', 'globe', 'pitch', 'labels', 'roads', 'glow', 'pace', 'maxZoom', 'titleCard', 'music', 'photos', 'vehicle', 'lineWidth', 'lineColor', 'lineStyle', 'title', 'subtitle', 'watermark', 'format', 'quality', 'exportSize', 'pmtilesUrl'];
 
 // Re-encode an attached photo as a JPEG data URL, longest side capped.
 function photoData(img, maxSide, quality) {
@@ -1203,6 +1230,7 @@ function applySettings(src) {
   if ('style' in next && !has('#sel-style', next.style)) delete next.style;
   if ('aspect' in next && !has('#sel-aspect', next.aspect)) delete next.aspect;
   if ('format' in next && !has('#sel-format', next.format)) delete next.format;
+  if ('pmtilesUrl' in next && !/^https:\/\/[^\s"'<>]+\.pmtiles$/i.test(next.pmtilesUrl)) delete next.pmtilesUrl;
   if ('exportSize' in next && !['auto', '1080', '4k'].includes(next.exportSize)) delete next.exportSize;
   if ('quality' in next && ![1, 2].includes(next.quality)) delete next.quality;
   if ('accent' in next && !/^#[0-9a-f]{6}$/i.test(next.accent)) delete next.accent;
@@ -1218,7 +1246,7 @@ function applySettings(src) {
   $('#inp-title').value = settings.title; $('#inp-subtitle').value = settings.subtitle;
   $('#inp-watermark').value = settings.watermark; $('#inp-accent').value = settings.accent;
   $('#sel-style').value = settings.style; $('#sel-aspect').value = settings.aspect;
-  $('#sel-format').value = settings.format; $('#sel-quality').value = String(settings.quality); $('#sel-exportsize').value = settings.exportSize;
+  $('#sel-format').value = settings.format; $('#sel-quality').value = String(settings.quality); $('#sel-exportsize').value = settings.exportSize; $('#inp-pmtiles').value = settings.pmtilesUrl;
   $('#rng-pace').value = settings.pace;
   $('#rng-zoom').value = settings.maxZoom;
   $('#rng-lw').value = settings.lineWidth; $('#lw-val').textContent = settings.lineWidth + ' px';
@@ -1374,8 +1402,10 @@ async function prewarmTiles(token) {
   // OpenFreeMap's terms cap bulk/offline fetching at 3,000 tiles per download,
   // so skip the sweep (tiles then load on demand per frame) when it would exceed that.
   const tilesPerView = (Math.ceil(c.clientWidth / 512) + 1) * (Math.ceil(c.clientHeight / 512) + 1);
-  if (String(settings.style).includes('openfreemap.org') && total * tilesPerView > 3000) {
-    toast('Route is long: skipping the tile pre-cache to respect OpenFreeMap\'s 3,000-tile limit.');
+  // a PMTiles archive on someone else's host gets the same polite cap; your own host doesn't
+  const capped = String(settings.style).includes('openfreemap.org') || (settings.style === 'pmtiles' && new URL(settings.pmtilesUrl).origin !== location.origin);
+  if (capped && total * tilesPerView > 3000) {
+    toast('Route is long: skipping the tile pre-cache to keep the tile host\'s load reasonable (3,000-tile cap).');
     return;
   }
   let done = 0;
@@ -2375,6 +2405,12 @@ function wire() {
   $('#rng-pace').oninput = e => { settings.pace = parseFloat(e.target.value); updatePaceLabel(); };
   for (const k of ['music', 'photos', 'vehicle']) $('#chk-' + k).onchange = e => { settings[k] = e.target.checked; if (k === 'music' && !settings.music) stopMusic(); scheduleSave(); };
   $('#chk-titlecard').onchange = e => { settings.titleCard = e.target.checked; scheduleSave(); };
+  $('#inp-pmtiles').onchange = e => {
+    const v = e.target.value.trim();
+    if (!/^https:\/\/[^\s"'<>]+\.pmtiles$/i.test(v)) { toast('Enter an https:// URL ending in .pmtiles'); e.target.value = settings.pmtilesUrl; return; }
+    settings.pmtilesUrl = v; scheduleSave();
+    if (settings.style === 'pmtiles') map.setStyle(styleSpec('pmtiles'), { diff: false });
+  };
   $('#sel-exportsize').onchange = e => { settings.exportSize = e.target.value; scheduleSave(); };
   $('#rng-lw').oninput = e => { settings.lineWidth = parseFloat(e.target.value); $('#lw-val').textContent = settings.lineWidth + ' px'; applyTrailStyle(); scheduleSave(); };
   $('#inp-linecolor').oninput = e => { settings.lineColor = e.target.value; applyAccent(); scheduleSave(); };

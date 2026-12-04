@@ -105,6 +105,7 @@
             <span class="lbl">Map style</span>
             <select id="sel-style">
               <option value="https://tiles.openfreemap.org/styles/liberty">OpenStreetMap-like (Liberty)</option>
+              <option value="pmtiles">PMTiles test (Protomaps light)</option>
               <option value="osm">OpenStreetMap standard (light use only)</option>
               <option value="satellite">Satellite — real imagery</option>
               <option value="https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json">Voyager — colorful</option>
@@ -114,6 +115,11 @@
               <option value="https://basemaps.cartocdn.com/gl/positron-gl-style/style.json">Positron — light minimal</option>
             </select>
           </div>
+
+          <label class="field">
+            <span class="lbl">PMTiles URL <em>for the PMTiles style</em></span>
+            <input id="inp-pmtiles" type="url" spellcheck="false" />
+          </label>
 
           <div class="field">
             <span class="lbl">Frame</span>
@@ -302,6 +308,8 @@
 <audio id="music" loop class="hidden"></audio>
 
 <script src="https://unpkg.com/maplibre-gl@5.6.0/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/pmtiles@4.5.0/dist/pmtiles.js"></script>
+<script src="https://unpkg.com/@protomaps/basemaps@5.7.2/dist/basemaps.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

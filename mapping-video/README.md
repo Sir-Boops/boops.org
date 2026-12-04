@@ -8,6 +8,8 @@
 >
 > Changes in this copy: adjustable max travel zoom (global slider, up to z18) plus a per-leg zoom override; default map style is OpenFreeMap Liberty (closest free match to openstreetmap.org), with standard OSM raster tiles selectable; point-by-point path drawing/editing per leg; line width, color and solid/dashed options; switches for music, photo cards and vehicle icons.
 >
+> PMTiles test: the "PMTiles test (Protomaps light)" style reads the Protomaps world basemap from the public Source Cooperative mirror via HTTP range requests (the URL is editable in Look → PMTiles URL, so it can point at a self-hosted `.pmtiles`). That mirror is a third-party host meant for trying things out, so the 3,000-tile pre-cache cap applies to it; a file on this site's own origin is pre-cached without a cap.
+>
 > Tile terms: OSM's standard tiles forbid prefetching, so the pre-cache pass is skipped for that style and it is meant for light use only. OpenFreeMap caps bulk fetching at 3,000 tiles, so the pre-cache is skipped on routes that would exceed it. Attribution is always shown on the map and burned into recorded video.
 
 
